@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Registry Audit</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <a href="./index.html">&larr; Registry</a>
+    <h1>Registry Audit</h1>
+  </header>
+  <main>
+    <div class="filter-bar">
+      <label><input type="checkbox" id="filter-outdated"> Show outdated consumers only</label>
+    </div>
+    <div id="app"><p class="loading">Loading&hellip;</p></div>
+  </main>
+  <script src="./app.js"></script>
+  <script>
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    let allRows = [];
+
+    function render(outdatedOnly) {
+      const app = document.getElementById('app');
+      const rows = outdatedOnly ? allRows.filter(r => !r.current) : allRows;
+      if (!rows.length) {
+        app.innerHTML = '<p>' + (outdatedOnly ? 'No outdated consumers.' : 'No usages registered.') + '</p>';
+        return;
+      }
+      app.innerHTML =
+        '<table class="data-table">' +
+        '<thead><tr><th>Phenotype</th><th>Consumer</th><th>Their SHA</th><th>Registry SHA</th><th>Status</th></tr></thead>' +
+        '<tbody>' +
+        rows.map(r =>
+          '<tr>' +
+          '<td><a href="./phenotype.html?id=' + encodeURIComponent(r.phenotype_id) + '">' + escapeHtml(r.phenotype_id) + '</a></td>' +
+          '<td><a href="https://github.com/' + escapeHtml(r.consumer_repo) + '" target="_blank" rel="noopener">' + escapeHtml(r.consumer_repo) + '</a></td>' +
+          '<td><code class="sha" title="' + escapeHtml(r.consumer_sha) + '">' + shaShort(r.consumer_sha) + '</code></td>' +
+          '<td><code class="sha" title="' + escapeHtml(r.registry_sha) + '">' + shaShort(r.registry_sha) + '</code></td>' +
+          '<td class="' + (r.current ? 'status-ok' : 'status-warn') + '">' + (r.current ? '&#10003; current' : '&#9888; outdated') + '</td>' +
+          '</tr>'
+        ).join('') +
+        '</tbody></table>';
+    }
+
+    (async () => {
+      const app = document.getElementById('app');
+      let registry, usages;
+      try {
+        [registry, usages] = await Promise.all([loadRegistry(), loadUsages()]);
+      } catch (e) {
+        app.innerHTML = '<p class="error">Failed to load registry data: ' + escapeHtml(e.message) + '</p>';
+        return;
+      }
+
+      const phenotypeMap = {};
+      for (const p of registry.phenotypes) phenotypeMap[p.id] = p;
+
+      allRows = usages.usages.map(u => {
+        const ph = phenotypeMap[u.phenotype_id];
+        const registry_sha = ph ? ph.sha : '';
+        return {
+          phenotype_id: u.phenotype_id,
+          consumer_repo: u.consumer_repo,
+          consumer_sha: u.sha,
+          registry_sha,
+          current: !!registry_sha && registry_sha === u.sha,
+        };
+      });
+
+      render(false);
+      document.getElementById('filter-outdated').addEventListener('change', e => render(e.target.checked));
+    })();
+  </script>
+</body>
+</html>

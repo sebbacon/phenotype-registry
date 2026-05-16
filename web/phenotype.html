@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phenotype</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <a href="./index.html">&larr; Registry</a>
+    <h1 id="page-title">Loading&hellip;</h1>
+  </header>
+  <main id="app">
+    <p class="loading">Loading&hellip;</p>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="./app.js"></script>
+  <script>
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function vendoredTomlSnippet(entry) {
+      return [
+        '[[vendored]]',
+        'phenotype_id = "' + entry.id + '"',
+        'source_repo   = "' + entry.repo + '"',
+        'module_path   = "' + entry.module_path + '"',
+        'sha           = "' + entry.sha + '"',
+        'vendored_at   = "YYYY-MM-DD"',
+      ].join('\n');
+    }
+
+    (async () => {
+      const params = new URLSearchParams(location.search);
+      const id = params.get('id');
+      const titleEl = document.getElementById('page-title');
+      const app = document.getElementById('app');
+
+      if (!id) {
+        titleEl.textContent = 'Error';
+        app.innerHTML = '<p class="error">No phenotype ID specified.</p>';
+        return;
+      }
+
+      let registry, usages;
+      try {
+        [registry, usages] = await Promise.all([loadRegistry(), loadUsages()]);
+      } catch (e) {
+        titleEl.textContent = 'Error';
+        app.innerHTML = '<p class="error">Failed to load registry data: ' + escapeHtml(e.message) + '</p>';
+        return;
+      }
+
+      const entry = registry.phenotypes.find(p => p.id === id);
+      if (!entry) {
+        titleEl.textContent = 'Not found';
+        app.innerHTML = '<p class="error">Phenotype not found.</p>';
+        return;
+      }
+
+      document.title = entry.name + ' — Phenotype Registry';
+      titleEl.textContent = entry.name;
+
+      const consumers = usages.usages.filter(u => u.phenotype_id === id);
+
+      const tabs = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'readme', label: 'README' },
+        { id: 'variables', label: 'Variables' },
+        { id: 'vendoring', label: 'Vendoring' },
+        { id: 'dummy-data', label: 'Dummy Data' },
+        { id: 'used-by', label: 'Used By (' + consumers.length + ')' },
+      ];
+
+      const deprecationNotice = (entry.deprecated)
+        ? '<div class="notice notice-warning">' + escapeHtml(entry.deprecation_message || 'This phenotype is deprecated.') + '</div>'
+        : '';
+
+      const variablesRows = (entry.manifest.outputs || []).map(o =>
+        '<tr><td><code>' + escapeHtml(o.name) + '</code></td><td><code>' + escapeHtml(o.type) + '</code></td><td>' + escapeHtml(o.description) + '</td></tr>'
+      ).join('');
+
+      const dummyLinks = (entry.manifest.dummy_tables || []).map(d => {
+        const url = 'https://raw.githubusercontent.com/' + entry.repo + '/' + entry.sha + '/' + d.path;
+        const name = d.path.split('/').pop();
+        return '<li><a href="' + url + '" target="_blank" rel="noopener">' + escapeHtml(name) + '</a> <code class="path">' + escapeHtml(d.path) + '</code></li>';
+      }).join('');
+
+      const usedByContent = consumers.length === 0
+        ? '<p>No registered consumers yet.</p>'
+        : '<table class="data-table"><thead><tr><th>Consumer repo</th><th>Their SHA</th><th>Registry SHA</th><th>Status</th></tr></thead><tbody>' +
+          consumers.map(u => {
+            const current = u.sha === entry.sha;
+            return '<tr>' +
+              '<td><a href="https://github.com/' + escapeHtml(u.consumer_repo) + '" target="_blank" rel="noopener">' + escapeHtml(u.consumer_repo) + '</a></td>' +
+              '<td><code class="sha" title="' + escapeHtml(u.sha) + '">' + shaShort(u.sha) + '</code></td>' +
+              '<td><code class="sha" title="' + escapeHtml(entry.sha) + '">' + shaShort(entry.sha) + '</code></td>' +
+              '<td class="' + (current ? 'status-ok' : 'status-warn') + '">' + (current ? '&#10003; current' : '&#9888; outdated') + '</td>' +
+              '</tr>';
+          }).join('') +
+          '</tbody></table>';
+
+      app.innerHTML =
+        '<div class="tabs">' +
+        tabs.map(t => '<button class="tab-btn" data-tab="' + t.id + '">' + t.label + '</button>').join('') +
+        '</div>' +
+
+        '<div class="tab-content" id="tab-overview">' +
+        deprecationNotice +
+        '<table class="meta-table">' +
+        '<tr><th>ID</th><td><code>' + escapeHtml(entry.id) + '</code></td></tr>' +
+        '<tr><th>Repository</th><td><a href="https://github.com/' + escapeHtml(entry.repo) + '" target="_blank" rel="noopener">' + escapeHtml(entry.repo) + '</a> &middot; <a href="https://github.com/' + escapeHtml(entry.repo) + '/releases" target="_blank" rel="noopener">releases</a></td></tr>' +
+        '<tr><th>SHA</th><td><code class="sha" title="' + escapeHtml(entry.sha) + '">' + escapeHtml(entry.sha) + '</code></td></tr>' +
+        '<tr><th>Registered</th><td>' + escapeHtml(entry.registered_at) + '</td></tr>' +
+        '<tr><th>Module</th><td><code>' + escapeHtml(entry.module_path) + '</code></td></tr>' +
+        '</table>' +
+        '</div>' +
+
+        '<div class="tab-content hidden" id="tab-readme">' +
+        '<div class="prose">' + renderMarkdown(entry.readme_md) + '</div>' +
+        '</div>' +
+
+        '<div class="tab-content hidden" id="tab-variables">' +
+        '<table class="data-table"><thead><tr><th>Name</th><th>Type</th><th>Description</th></tr></thead>' +
+        '<tbody>' + variablesRows + '</tbody></table>' +
+        '</div>' +
+
+        '<div class="tab-content hidden" id="tab-vendoring">' +
+        '<p>Run this script in your research repo to vendor the module and codelists at the registered SHA:</p>' +
+        '<pre><code>' + escapeHtml(vendoringScript(entry)) + '</code></pre>' +
+        '<p>After running, your <code>vendored.toml</code> will contain:</p>' +
+        '<pre><code>' + escapeHtml(vendoredTomlSnippet(entry)) + '</code></pre>' +
+        '<p>Copy <code>templates/check-for-updates.yml</code> and <code>templates/register-usage.yml</code> from the registry repo into your <code>.github/workflows/</code> to stay notified of updates and register your usage.</p>' +
+        '</div>' +
+
+        '<div class="tab-content hidden" id="tab-dummy-data">' +
+        '<p>Download dummy tables for local testing, pinned to the registered SHA:</p>' +
+        '<ul>' + dummyLinks + '</ul>' +
+        '</div>' +
+
+        '<div class="tab-content hidden" id="tab-used-by">' +
+        usedByContent +
+        '</div>';
+
+      // Tab switching
+      const btnEls = app.querySelectorAll('.tab-btn');
+      const contentEls = app.querySelectorAll('.tab-content');
+
+      function activateTab(name) {
+        btnEls.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+        contentEls.forEach(c => c.classList.toggle('hidden', c.id !== 'tab-' + name));
+      }
+
+      btnEls.forEach(btn => btn.addEventListener('click', () => activateTab(btn.dataset.tab)));
+      activateTab('overview');
+    })();
+  </script>
+</body>
+</html>

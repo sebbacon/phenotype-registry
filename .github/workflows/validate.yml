@@ -1,0 +1,76 @@
+name: Validate registry data
+
+on:
+  pull_request:
+    paths:
+      - 'web/registry.json'
+      - 'web/usages.json'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON files
+        run: |
+          python3 - <<'PYEOF'
+          import json, re, sys
+
+          errors = []
+
+          # Validate registry.json
+          with open("web/registry.json") as f:
+              registry = json.load(f)
+
+          if "schema_version" not in registry:
+              errors.append("registry.json: missing schema_version")
+
+          seen_ids = set()
+          for p in registry.get("phenotypes", []):
+              pid = p.get("id", "<missing id>")
+              if pid in seen_ids:
+                  errors.append(f"registry.json: duplicate phenotype id '{pid}'")
+              seen_ids.add(pid)
+
+              for field in ("id", "name", "description", "repo", "sha", "module_path", "registered_at", "readme_md"):
+                  if field not in p:
+                      errors.append(f"registry.json: {pid}: missing field '{field}'")
+
+              sha = p.get("sha", "")
+              if not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  errors.append(f"registry.json: {pid}: sha '{sha[:12]}...' is not a 40-char lowercase hex string")
+
+              if "manifest" not in p:
+                  errors.append(f"registry.json: {pid}: missing 'manifest'")
+              else:
+                  for section in ("outputs", "dummy_tables", "codelists"):
+                      if section not in p["manifest"]:
+                          errors.append(f"registry.json: {pid}: manifest missing '{section}'")
+
+          # Validate usages.json
+          with open("web/usages.json") as f:
+              usages = json.load(f)
+
+          if "schema_version" not in usages:
+              errors.append("usages.json: missing schema_version")
+
+          for u in usages.get("usages", []):
+              consumer = u.get("consumer_repo", "<missing consumer_repo>")
+              for field in ("phenotype_id", "consumer_repo", "sha", "registered_at"):
+                  if field not in u:
+                      errors.append(f"usages.json: {consumer}: missing field '{field}'")
+
+              sha = u.get("sha", "")
+              if not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  errors.append(f"usages.json: {consumer}: sha '{sha[:12]}...' is not a 40-char lowercase hex string")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}")
+              sys.exit(1)
+          else:
+              phenotype_count = len(registry.get("phenotypes", []))
+              usage_count = len(usages.get("usages", []))
+              print(f"All checks passed. {phenotype_count} phenotype(s), {usage_count} usage(s).")
+          PYEOF

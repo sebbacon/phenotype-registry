@@ -1,0 +1,103 @@
+# Copy this file to .github/workflows/register-usage.yml in your consumer repo.
+#
+# NOTE: Running this workflow registers your repo in the public phenotype registry.
+# Your repository name and vendored SHA will be publicly visible in usages.json.
+#
+# Prerequisites:
+# - A vendored.toml at the repo root (created by the vendoring script on the phenotype page)
+# - A repository secret REGISTRY_TOKEN: a PAT with contents:write and
+#   pull-requests:write on org/phenotype-registry
+# - Update REGISTRY_REPO below to point to your registry repo
+
+name: Register phenotype usage
+
+on:
+  workflow_dispatch:
+
+jobs:
+  register-usage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Parse vendored.toml
+        run: |
+          python3 - <<'PYEOF'
+          import tomllib, json, sys
+
+          with open("vendored.toml", "rb") as f:
+              config = tomllib.load(f)
+
+          entries = config.get("vendored", [])
+          if not entries:
+              print("ERROR: vendored.toml has no [[vendored]] entries. Run the vendoring script first.")
+              sys.exit(1)
+
+          with open("/tmp/vendored_entries.json", "w") as f:
+              json.dump(entries, f)
+          print(f"Found {len(entries)} vendored entr{'y' if len(entries) == 1 else 'ies'}.")
+          PYEOF
+
+      - name: Clone registry and open PR
+        env:
+          GH_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REGISTRY_REPO: org/phenotype-registry
+          CONSUMER_REPO: ${{ github.repository }}
+        run: |
+          BRANCH="usage-$(echo "$CONSUMER_REPO" | tr '/' '-')-$(date +%Y%m%d%H%M%S)"
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${REGISTRY_REPO}.git" /tmp/registry
+          cd /tmp/registry
+
+          git checkout -b "$BRANCH"
+
+          python3 - <<'PYEOF'
+          import json, datetime, os
+
+          with open("web/usages.json") as f:
+              usages_data = json.load(f)
+
+          entries = json.load(open("/tmp/vendored_entries.json"))
+          consumer_repo = os.environ["CONSUMER_REPO"]
+          now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          for entry in entries:
+              new_usage = {
+                  "phenotype_id": entry["phenotype_id"],
+                  "consumer_repo": consumer_repo,
+                  "sha": entry["sha"],
+                  "registered_at": now,
+              }
+              usages = usages_data.get("usages", [])
+              updated = False
+              for i, u in enumerate(usages):
+                  if u["phenotype_id"] == new_usage["phenotype_id"] and u["consumer_repo"] == consumer_repo:
+                      usages[i] = new_usage
+                      updated = True
+                      break
+              if not updated:
+                  usages.append(new_usage)
+              usages_data["usages"] = usages
+              action = "Updated" if updated else "Added"
+              print(f"{action} usage for {new_usage['phenotype_id']}.")
+
+          with open("web/usages.json", "w") as f:
+              json.dump(usages_data, f, indent=2)
+          PYEOF
+
+          git config user.email "actions@github.com"
+          git config user.name "GitHub Actions"
+          git add web/usages.json
+          git commit -m "Register usage: ${CONSUMER_REPO}"
+
+          git push origin "$BRANCH"
+          gh pr create \
+            --repo "$REGISTRY_REPO" \
+            --head "$BRANCH" \
+            --title "Register usage: ${CONSUMER_REPO}" \
+            --body "Automated usage registration from ${CONSUMER_REPO}."

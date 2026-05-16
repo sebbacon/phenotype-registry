@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phenotype Registry</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <h1>Phenotype Registry</h1>
+    <nav><a href="./audit.html">Audit</a></nav>
+  </header>
+  <main id="app">
+    <p class="loading">Loading&hellip;</p>
+  </main>
+  <script src="./app.js"></script>
+  <script>
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    (async () => {
+      const app = document.getElementById('app');
+      let registry, usages;
+      try {
+        [registry, usages] = await Promise.all([loadRegistry(), loadUsages()]);
+      } catch (e) {
+        app.innerHTML = '<p class="error">Failed to load registry data: ' + escapeHtml(e.message) + '</p>';
+        return;
+      }
+
+      if (!registry.phenotypes.length) {
+        app.innerHTML = '<p>No phenotypes registered yet.</p>';
+        return;
+      }
+
+      const usageCounts = {};
+      for (const u of usages.usages) {
+        usageCounts[u.phenotype_id] = (usageCounts[u.phenotype_id] || 0) + 1;
+      }
+
+      app.innerHTML = registry.phenotypes.map(p => {
+        const count = usageCounts[p.id] || 0;
+        const href = './phenotype.html?id=' + encodeURIComponent(p.id);
+        return `
+          <div class="card${p.deprecated ? ' deprecated' : ''}">
+            <div class="card-header">
+              <h2><a href="${href}">${escapeHtml(p.name)}</a></h2>
+              ${p.deprecated ? '<span class="badge badge-deprecated">Deprecated</span>' : ''}
+              <span class="badge">${count} consumer${count !== 1 ? 's' : ''}</span>
+            </div>
+            <p class="description">${escapeHtml(p.description)}</p>
+            <div class="card-footer">
+              <a href="https://github.com/${escapeHtml(p.repo)}" target="_blank" rel="noopener">${escapeHtml(p.repo)}</a>
+              <code class="sha" title="${escapeHtml(p.sha)}">${shaShort(p.sha)}</code>
+            </div>
+          </div>
+        `;
+      }).join('');
+    })();
+  </script>
+</body>
+</html>
