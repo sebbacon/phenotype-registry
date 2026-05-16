@@ -59,7 +59,7 @@ jobs:
           python3 - <<'PYEOF'
           import json, datetime, os
 
-          with open("web/usages.json") as f:
+          with open("docs/usages.json") as f:
               usages_data = json.load(f)
 
           entries = json.load(open("/tmp/vendored_entries.json"))
@@ -86,13 +86,13 @@ jobs:
               action = "Updated" if updated else "Added"
               print(f"{action} usage for {new_usage['phenotype_id']}.")
 
-          with open("web/usages.json", "w") as f:
+          with open("docs/usages.json", "w") as f:
               json.dump(usages_data, f, indent=2)
           PYEOF
 
           git config user.email "actions@github.com"
           git config user.name "GitHub Actions"
-          git add web/usages.json
+          git add docs/usages.json
           git commit -m "Register usage: ${CONSUMER_REPO}"
 
           git push origin "$BRANCH"

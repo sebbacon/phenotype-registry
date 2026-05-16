@@ -3,8 +3,8 @@ name: Validate registry data
 on:
   pull_request:
     paths:
-      - 'web/registry.json'
-      - 'web/usages.json'
+      - 'docs/registry.json'
+      - 'docs/usages.json'
 
 jobs:
   validate:
@@ -20,7 +20,7 @@ jobs:
           errors = []
 
           # Validate registry.json
-          with open("web/registry.json") as f:
+          with open("docs/registry.json") as f:
               registry = json.load(f)
 
           if "schema_version" not in registry:
@@ -49,7 +49,7 @@ jobs:
                           errors.append(f"registry.json: {pid}: manifest missing '{section}'")
 
           # Validate usages.json
-          with open("web/usages.json") as f:
+          with open("docs/usages.json") as f:
               usages = json.load(f)
 
           if "schema_version" not in usages:
